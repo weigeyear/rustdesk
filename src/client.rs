@@ -165,6 +165,45 @@ lazy_static::lazy_static! {
     static ref AUDIO_HOST: Host = cpal::default_host();
 }
 
+thread_local! {
+    /// Output device (name or substring) used by the audio playback running on this thread.
+    /// Only the voice-input audio thread sets it, so the normal remote-audio playback
+    /// keeps using the system default device.
+    static OUTPUT_DEVICE_OVERRIDE: std::cell::RefCell<Option<String>> =
+        std::cell::RefCell::new(None);
+}
+
+fn output_device_override() -> Option<String> {
+    OUTPUT_DEVICE_OVERRIDE.with(|d| d.borrow().clone())
+}
+
+/// Pick the playback device: the configured override if it exists, else the default one.
+#[cfg(not(target_os = "linux"))]
+fn pick_output_device() -> ResultType<cpal::Device> {
+    if let Some(name) = output_device_override() {
+        let needle = name.to_lowercase();
+        match AUDIO_HOST.output_devices() {
+            Ok(devices) => {
+                for device in devices {
+                    if let Ok(device_name) = device.name() {
+                        if device_name.to_lowercase().contains(&needle) {
+                            return Ok(device);
+                        }
+                    }
+                }
+            }
+            Err(err) => log::warn!("Failed to list output devices: {}", err),
+        }
+        log::warn!(
+            "Output device \"{}\" not found, falling back to the default output device",
+            name
+        );
+    }
+    AUDIO_HOST
+        .default_output_device()
+        .with_context(|| "Failed to get default output device")
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 lazy_static::lazy_static! {
     static ref ENIGO: Arc<Mutex<enigo::Enigo>> = Arc::new(Mutex::new(enigo::Enigo::new()));
@@ -2360,11 +2399,12 @@ impl AudioHandler {
             bail!("Invalid audio format");
         }
 
+        let sink = output_device_override();
         self.simple = Some(Simple::new(
             None,                   // Use the default server
             &crate::get_app_name(), // Our application’s name
             Direction::Playback,    // We want a playback stream
-            None,                   // Use the default device
+            sink.as_deref(),        // Configured sink, or the default device
             "playback",             // Description of our stream
             &spec,                  // Our sample format
             None,                   // Use default channel map
@@ -2377,11 +2417,9 @@ impl AudioHandler {
     /// Start the audio playback.
     #[cfg(not(target_os = "linux"))]
     fn start_audio(&mut self, format0: AudioFormat) -> ResultType<()> {
-        let device = AUDIO_HOST
-            .default_output_device()
-            .with_context(|| "Failed to get default output device")?;
+        let device = pick_output_device()?;
         log::info!(
-            "Using default output device: \"{}\"",
+            "Using output device: \"{}\"",
             device.name().unwrap_or("".to_owned())
         );
         let config = device.default_output_config().map_err(|e| anyhow!(e))?;
@@ -4145,8 +4183,15 @@ pub fn start_video_thread<F, T>(
 /// Start an audio thread
 /// Return a audio [`MediaSender`]
 pub fn start_audio_thread() -> MediaSender {
+    start_audio_thread_with_output(None)
+}
+
+/// Same as [`start_audio_thread`], but plays on `output_device` (matched by name) when given.
+/// Used to feed the controller's microphone audio into a virtual audio cable.
+pub fn start_audio_thread_with_output(output_device: Option<String>) -> MediaSender {
     let (audio_sender, audio_receiver) = mpsc::channel::<MediaData>();
     std::thread::spawn(move || {
+        OUTPUT_DEVICE_OVERRIDE.with(|d| *d.borrow_mut() = output_device);
         let mut audio_handler = AudioHandler::default();
         loop {
             #[cfg(target_os = "windows")]

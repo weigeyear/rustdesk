@@ -42,6 +42,13 @@ pub const OPTION_ENABLE_CAMERA: &str = "enable-camera";
 pub const OPTION_ENABLE_TERMINAL: &str = "enable-terminal";
 pub const OPTION_TERMINAL_PERSISTENT: &str = "terminal-persistent";
 pub const OPTION_ENABLE_AUDIO: &str = "enable-audio";
+/// Controlled side: accept an incoming voice call without asking (push-to-talk voice input).
+pub const OPTION_VOICE_INPUT_AUTO_ACCEPT: &str = "voice-input-auto-accept";
+/// Controlled side: playback device (name or substring) that receives the controller's
+/// microphone audio, e.g. the input end of a virtual audio cable.
+pub const OPTION_VOICE_INPUT_OUTPUT_DEVICE: &str = "voice-input-output-device";
+/// Controller side: hold Ctrl+Win to talk (starts/stops the voice call automatically).
+pub const OPTION_VOICE_INPUT_PTT: &str = "voice-input-ptt";
 pub const OPTION_ENABLE_TUNNEL: &str = "enable-tunnel";
 pub const OPTION_ENABLE_REMOTE_RESTART: &str = "enable-remote-restart";
 pub const OPTION_ENABLE_RECORD_SESSION: &str = "enable-record-session";

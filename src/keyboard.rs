@@ -81,6 +81,7 @@ lazy_static::lazy_static! {
 }
 
 pub mod shortcuts;
+pub mod voice_ptt;
 
 pub mod client {
     use super::*;
@@ -322,6 +323,21 @@ pub mod client {
     }
 
     pub fn process_event(keyboard_mode: &str, event: &Event, lock_modes: Option<i32>) {
+        // Push-to-talk voice input: tracks Ctrl+Win and never consumes the event.
+        #[cfg(feature = "flutter")]
+        crate::keyboard::voice_ptt::on_event(
+            &event.event_type,
+            || {
+                if let Some(session) = flutter::get_cur_session() {
+                    session.request_voice_call();
+                }
+            },
+            || {
+                if let Some(session) = flutter::get_cur_session() {
+                    session.close_voice_call();
+                }
+            },
+        );
         // Shortcut intercept — must come before any wire encoding.
         // A press that fires a shortcut is consumed, and so are its auto repeats
         // and its release; every other event passes through to the
@@ -371,6 +387,13 @@ pub mod client {
         session: &Session<T>,
         session_id: SessionID,
     ) {
+        // Push-to-talk voice input: tracks Ctrl+Win and never consumes the event.
+        #[cfg(feature = "flutter")]
+        crate::keyboard::voice_ptt::on_event(
+            &event.event_type,
+            || session.request_voice_call(),
+            || session.close_voice_call(),
+        );
         // Shortcut intercept — see the long comment in `process_event` above
         // for the consume / feature-gate rationale. The only difference
         // here is that the Flutter FFI path threads an explicit SessionID
@@ -811,6 +834,14 @@ fn release_remote_keys_for_events(keyboard_mode: &str, to_release: HashMap<Key, 
 pub fn release_remote_keys(keyboard_mode: &str) {
     // todo!: client quit suddenly, how to release keys?
     release_remote_keys_for_events(keyboard_mode, take_remote_keys());
+    // Some modifiers are intentionally not released above; make sure a push-to-talk that was in
+    // progress (window lost focus while Ctrl+Win was held) cannot leave the microphone open.
+    #[cfg(feature = "flutter")]
+    voice_ptt::reset(|| {
+        if let Some(session) = flutter::get_cur_session() {
+            session.close_voice_call();
+        }
+    });
 }
 
 pub fn get_keyboard_mode_enum(keyboard_mode: &str) -> KeyboardMode {

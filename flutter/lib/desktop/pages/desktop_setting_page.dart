@@ -420,6 +420,7 @@ class _GeneralState extends State<_General> {
         _Card(title: 'Language', children: [language()]),
         if (!isWeb) hwcodec(),
         if (!isWeb) audio(context),
+        if (!isWeb) voiceInput(context),
         if (!isWeb) record(context),
         if (!isWeb) WaylandCard(),
         other(),
@@ -793,6 +794,28 @@ class _GeneralState extends State<_General> {
     }
 
     return AudioInput(builder: builder, isCm: false, isVoiceCall: false);
+  }
+
+  /// Push-to-talk voice input: the controller streams its microphone to the controlled
+  /// machine, whose voice-input shortcut (e.g. WeChat's Ctrl+Win) recognizes it from a
+  /// virtual microphone fed by a virtual audio cable.
+  Widget voiceInput(BuildContext context) {
+    final showController = !bind.isIncomingOnly();
+    final showControlled = !bind.isOutgoingOnly();
+    if (!showController && !showControlled) {
+      return const Offstage();
+    }
+    return _Card(title: 'Voice input (push to talk)', children: [
+      if (showController)
+        _OptionCheckBox(
+            context, 'Hold Ctrl+Win to talk to the remote', kOptionVoiceInputPtt,
+            isServer: false),
+      if (showControlled) ...[
+        _OptionCheckBox(context, 'Accept voice input from remote without asking',
+            kOptionVoiceInputAutoAccept),
+        const _VoiceInputDeviceField(),
+      ],
+    ]);
   }
 
   Widget record(BuildContext context) {
@@ -3091,6 +3114,48 @@ Widget _lock(
           ),
         ],
       ));
+}
+
+/// Name (or part of the name) of the playback device that receives the remote microphone,
+/// e.g. "CABLE Input" for VB-Cable. Empty keeps the system default device.
+class _VoiceInputDeviceField extends StatefulWidget {
+  const _VoiceInputDeviceField();
+
+  @override
+  State<_VoiceInputDeviceField> createState() => _VoiceInputDeviceFieldState();
+}
+
+class _VoiceInputDeviceFieldState extends State<_VoiceInputDeviceField> {
+  late final TextEditingController _controller = TextEditingController(
+      text: bind.mainGetOptionSync(key: kOptionVoiceInputOutputDevice));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text('${translate('Voice input playback device')}:')
+            .marginOnly(right: 10),
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              hintText: 'CABLE Input',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (value) => bind.mainSetOption(
+                key: kOptionVoiceInputOutputDevice, value: value.trim()),
+          ),
+        ),
+      ],
+    ).marginOnly(top: 6, bottom: 6);
+  }
 }
 
 _LabeledTextField(

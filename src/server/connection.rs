@@ -18,7 +18,8 @@ use crate::platform::WallPaperRemover;
 use crate::portable_service::client as portable_client;
 use crate::{
     client::{
-        new_voice_call_request, new_voice_call_response, start_audio_thread, MediaData, MediaSender,
+        new_voice_call_request, new_voice_call_response, start_audio_thread_with_output, MediaData,
+        MediaSender,
     },
     display_service, ipc, privacy_mode, video_service, VERSION,
 };
@@ -4055,7 +4056,11 @@ impl Connection {
                         if !self.disable_audio {
                             // Drop the audio sender previously.
                             drop(std::mem::replace(&mut self.audio_sender, None));
-                            self.audio_sender = Some(start_audio_thread());
+                            let output_device = Some(Config::get_option(
+                                keys::OPTION_VOICE_INPUT_OUTPUT_DEVICE,
+                            ))
+                            .filter(|d| !d.trim().is_empty() && self.voice_calling);
+                            self.audio_sender = Some(start_audio_thread_with_output(output_device));
                             self.audio_sender
                                 .as_ref()
                                 .map(|a| allow_err!(a.send(MediaData::AudioFormat(format))));
@@ -4169,8 +4174,14 @@ impl Connection {
                             NonZeroI64::new(request.req_timestamp)
                                 .unwrap_or(NonZeroI64::new(get_time()).unwrap()),
                         );
-                        // Notify the connection manager.
-                        self.send_to_cm(Data::VoiceCallIncoming);
+                        if self.can_auto_accept_voice_input() {
+                            // Push-to-talk voice input: accept silently. The controlled side's
+                            // own microphone is NOT captured (see `handle_voice_call_ex`).
+                            self.handle_voice_call_ex(true, false).await;
+                        } else {
+                            // Notify the connection manager.
+                            self.send_to_cm(Data::VoiceCallIncoming);
+                        }
                     } else {
                         self.close_voice_call().await;
                     }
@@ -4949,14 +4960,32 @@ impl Connection {
         }
     }
 
+    /// Only an authorized, keyboard-enabled, audio-enabled remote session may start a voice
+    /// call without a prompt, and only when the user turned the option on explicitly.
+    fn can_auto_accept_voice_input(&self) -> bool {
+        self.is_remote()
+            && self.authorized
+            && self.peer_keyboard_enabled()
+            && self.audio_enabled()
+            && Config::get_option(keys::OPTION_VOICE_INPUT_AUTO_ACCEPT) == "Y"
+    }
+
     pub async fn handle_voice_call(&mut self, accepted: bool) {
+        self.handle_voice_call_ex(accepted, true).await;
+    }
+
+    /// `capture_local_mic`: also send this machine's microphone back to the peer (the normal
+    /// two-way voice call). Auto-accepted voice input is one-way, so it passes `false`.
+    async fn handle_voice_call_ex(&mut self, accepted: bool, capture_local_mic: bool) {
         if let Some(ts) = self.voice_call_request_timestamp.take() {
             let msg = new_voice_call_response(ts.get(), accepted);
             if accepted {
-                crate::audio_service::set_voice_call_input_device(
-                    crate::get_default_sound_input(),
-                    false,
-                );
+                if capture_local_mic {
+                    crate::audio_service::set_voice_call_input_device(
+                        crate::get_default_sound_input(),
+                        false,
+                    );
+                }
                 self.send_to_cm(Data::StartVoiceCall);
             } else {
                 self.send_to_cm(Data::CloseVoiceCall("".to_owned()));
